@@ -5,8 +5,10 @@ import '../state/scoped.dart';
 import 'route_state.dart';
 
 /// Builds the widget for a route, receiving the current [RouteState].
-typedef ModularWidgetBuilder =
-    Widget Function(BuildContext context, RouteState state);
+typedef ModularWidgetBuilder = Widget Function(
+  BuildContext context,
+  RouteState state,
+);
 
 /// A route guard: returns a redirect path to send the user elsewhere, or
 /// `null` to allow navigation.

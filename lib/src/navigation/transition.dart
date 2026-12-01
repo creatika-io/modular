@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// The contract a route transition implements: given a key and the route's
 /// child, it produces the [Page] that wraps it in the navigator stack.
@@ -178,9 +178,9 @@ class _TransitionPage extends Page<void> {
       barrierDismissible: barrierDismissible,
       fullscreenDialog: fullscreenDialog,
       pageBuilder: (context, animation, secondary) => _currentOf(context).child,
-      transitionsBuilder: (context, animation, secondary, child) => _currentOf(
-        context,
-      ).transitionsBuilder(context, animation, secondary, child),
+      transitionsBuilder: (context, animation, secondary, child) =>
+          _currentOf(context)
+              .transitionsBuilder(context, animation, secondary, child),
     );
   }
 

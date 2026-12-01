@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// App-scoped reactive state. NOT registered in DI — it is provided ABOVE the
 /// `MaterialApp` by `ModularApp` in `main.dart` (`provide:`), which is what lets

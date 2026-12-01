@@ -10,10 +10,10 @@ model wired to a route.
 
 ## Install
 
-Add **flutter_modular** to your project:
+Add **flutter_modular** and **material_ui** to your project:
 
 ```bash
-flutter pub add flutter_modular
+flutter pub add flutter_modular material_ui
 ```
 
 That yields a dependency on the v7 line:
@@ -21,7 +21,14 @@ That yields a dependency on the v7 line:
 ```yaml title="pubspec.yaml"
 dependencies:
   flutter_modular: ^7.0.0
+  material_ui: ^1.12.0
 ```
+
+Modular builds its Material pages with
+[`material_ui`](https://pub.dev/packages/material_ui), so it needs Flutter 3.47 or
+later, and your app imports `package:material_ui/material_ui.dart` instead of the
+deprecated `package:flutter/material.dart`: the page transitions then follow your
+app's theme.
 
 ## A module is DI + Routes
 
@@ -62,8 +69,8 @@ bootstraps the module once (collecting its routes + DI), owns the resulting inje
 and builds the router config:
 
 ```dart title="lib/main.dart"
-import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   runApp(
@@ -104,8 +111,8 @@ Putting it together — a complete, runnable app (this is the package's own
 [`example`](https://github.com/Flutterando/modular/tree/master/example) in miniature):
 
 ```dart title="lib/main.dart"
-import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A page-scoped view model (built per page mount, disposed on exit).
 class CounterViewModel extends ChangeNotifier {

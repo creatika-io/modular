@@ -5,9 +5,9 @@ import 'package:example/app/dashboard/dashboard_shell.dart';
 import 'package:example/app/products/pages/product_detail_page.dart';
 import 'package:example/core/state/theme_controller.dart';
 import 'package:example/main.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 Widget app() => ModularApp(
   module: appModule,

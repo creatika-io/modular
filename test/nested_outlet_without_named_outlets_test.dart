@@ -1,10 +1,10 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 // White-box: the parser is not exported.
 import 'package:flutter_modular/src/navigation/modular_route_information_parser.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 int adminGuardRuns = 0;
 

@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:auto_injector/auto_injector.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../module/module.dart';
 import '../route/modular_route.dart';
@@ -29,9 +29,8 @@ class ModularRouterDelegate extends RouterDelegate<RouteState>
     GlobalKey<NavigatorState>? navigatorKey,
     this.observers = const [],
     this.defaultTransition = TransitionType.material,
-    ShellBuilder? shellBuilder,
-  }) : navigatorKey = navigatorKey ?? GlobalKey<NavigatorState>(),
-       _shellBuilder = shellBuilder;
+    this._shellBuilder,
+  }) : navigatorKey = navigatorKey ?? GlobalKey<NavigatorState>();
 
   final RouteCollection routes;
   final AutoInjector injector;

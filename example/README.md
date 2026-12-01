@@ -1,8 +1,8 @@
 # Flutter Modular example 
 
 ```dart
-import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A page-scoped view model (built per page mount, disposed on exit).
 class CounterViewModel extends ChangeNotifier {

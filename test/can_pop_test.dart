@@ -1,6 +1,6 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A MANUAL shell (the case `RouterOutlet` is for): a page whose body is a
 /// `RouterOutlet` rendering its children. Its index child is the sole/seed
