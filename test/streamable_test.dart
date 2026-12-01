@@ -1,8 +1,8 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A minimal Cubit-like object: synchronous [state], a [stream] of changes, and
 /// an async [close]. flutter_modular needs no dependency on the `bloc`

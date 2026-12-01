@@ -260,24 +260,16 @@ class _Mounts {
 
 class _ContextImpl implements ModularContext, NamedOutletRegistrar {
   _ContextImpl({
-    required List<ModularRoute> routes,
-    required ModuleManager manager,
-    required _Mounts mounts,
-    required List<String> ownerTags,
-    required List<void Function(AutoInjector)>? collect,
-    String prefix = '',
-    bool declaresChildren = false,
-    String? outlet,
-    String? tagOutlet,
-  }) : _routes = routes,
-       _manager = manager,
-       _mounts = mounts,
-       _ownerTags = ownerTags,
-       _collect = collect,
-       _prefix = prefix,
-       _declaresChildren = declaresChildren,
-       _outlet = outlet,
-       _tagOutlet = tagOutlet;
+    required this._routes,
+    required this._manager,
+    required this._mounts,
+    required this._ownerTags,
+    required this._collect,
+    this._prefix = '',
+    this._declaresChildren = false,
+    this._outlet,
+    this._tagOutlet,
+  });
 
   final List<ModularRoute> _routes;
   final ModuleManager _manager;

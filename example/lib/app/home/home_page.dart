@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// The landing page, mounted at `/home`. Its buttons use RELATIVE routes
 /// (`./products`, `./settings`, …): from `/home` they resolve to

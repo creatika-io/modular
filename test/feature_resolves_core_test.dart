@@ -1,6 +1,6 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A shared (root-owned) dependency, registered in a path-less "core" module.
 class ApiConfig {
@@ -28,20 +28,26 @@ final featureModule = createModule(
   register: (c) => c
     // MODULE-LEVEL bind (eager singleton), depends on the core ApiConfig.
     ..addSingleton<FeatureService>(FeatureService.new)
-    ..route('/', child: (ctx, s) {
-      resolvedBaseUrl = inject<FeatureService>().config.baseUrl;
-      return const Scaffold(body: Text('feature'));
-    }),
+    ..route(
+      '/',
+      child: (ctx, s) {
+        resolvedBaseUrl = inject<FeatureService>().config.baseUrl;
+        return const Scaffold(body: Text('feature'));
+      },
+    ),
 );
 
 final rootModule = createModule(
   register: (c) => c
-    ..route('/', child: (ctx, s) => Scaffold(
-          body: TextButton(
-            onPressed: () => ctx.pushNamed('/feature'),
-            child: const Text('open'),
-          ),
-        ))
+    ..route(
+      '/',
+      child: (ctx, s) => Scaffold(
+        body: TextButton(
+          onPressed: () => ctx.pushNamed('/feature'),
+          child: const Text('open'),
+        ),
+      ),
+    )
     ..module(coreModule)
     ..module(featureModule),
 );
@@ -52,13 +58,15 @@ void main() {
     (tester) async {
       resolvedBaseUrl = null;
       final boot = bootstrapModule(rootModule);
-      await tester.pumpWidget(MaterialApp.router(
-        routerConfig: modularRouterConfig(
-          boot.routes,
-          injector: boot.injector,
-          manager: boot.manager,
+      await tester.pumpWidget(
+        MaterialApp.router(
+          routerConfig: modularRouterConfig(
+            boot.routes,
+            injector: boot.injector,
+            manager: boot.manager,
+          ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('open'));

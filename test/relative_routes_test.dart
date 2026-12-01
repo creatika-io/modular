@@ -1,8 +1,8 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 // White-box: exercise the pure resolver directly for edge cases.
 import 'package:flutter_modular/src/navigation/route_resolver.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 Widget _btn(String label, VoidCallback onPressed) =>
     TextButton(onPressed: onPressed, child: Text(label));

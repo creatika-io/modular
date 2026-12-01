@@ -1,6 +1,6 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 final tModule = createModule(
   register: (c) {
@@ -38,6 +38,23 @@ class _Slide extends Page<void> {
       child: c,
     ),
   );
+}
+
+/// A theme's page transition that marks the page it wraps, so a test can see
+/// that a material route animates with the app theme's transitions.
+class _MarkedTransitionsBuilder extends PageTransitionsBuilder {
+  const _MarkedTransitionsBuilder();
+
+  static const marker = Key('app-theme-transition');
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => KeyedSubtree(key: marker, child: child);
 }
 
 /// The active route hosting [finder]'s element. The material preset yields a
@@ -249,5 +266,40 @@ void main() {
     final route = _routeOf(tester, find.text('material'));
     expect(route, isA<MaterialRouteTransitionMixin>());
     expect(route, isNot(isA<PageRouteBuilder>()));
+  });
+
+  testWidgets('the material preset animates with the app theme transitions', (
+    tester,
+  ) async {
+    final module = createModule(
+      register: (c) {
+        c.route('/', child: (ctx, s) => const Text('themed'));
+      },
+    );
+    final boot = bootstrapModule(module);
+    await tester.pumpWidget(
+      MaterialApp.router(
+        theme: ThemeData(
+          pageTransitionsTheme: PageTransitionsTheme(
+            builders: {
+              for (final platform in TargetPlatform.values)
+                platform: const _MarkedTransitionsBuilder(),
+            },
+          ),
+        ),
+        routerConfig: modularRouterConfig(boot.routes),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // The route reads the `Theme` of the app's `material_ui`, not the
+    // fallback theme of the deprecated `package:flutter/material.dart`.
+    expect(
+      find.descendant(
+        of: find.byKey(_MarkedTransitionsBuilder.marker),
+        matching: find.text('themed'),
+      ),
+      findsOneWidget,
+    );
   });
 }

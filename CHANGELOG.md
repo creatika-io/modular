@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Breaking: Material comes from [`material_ui`](https://pub.dev/packages/material_ui).**
+  Flutter deprecates `package:flutter/material.dart` for the hosted
+  `material_ui` package, whose `Theme` is a type of its own. Modular now builds
+  `TransitionType.material` and its placeholder pages with `material_ui`, so the
+  material transition follows the app's `pageTransitionsTheme` instead of the
+  light fallback theme (a light surface between two dark pages on Android).
+  Requires Flutter 3.47 and Dart 3.13, and the app takes its `MaterialApp` and
+  `Theme` from `package:material_ui/material_ui.dart`; with the deprecated
+  library's `MaterialApp`, the material transition falls back to the default
+  theme.
 - **`context.replaceInPlace`**: replaces the top page with a new route
   without a new browser history entry, and without a transition unless the
   new route has another transition. The page keeps its route, so dialogs

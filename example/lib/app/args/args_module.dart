@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'models/editor_args.dart';
 import 'pages/args_home_page.dart';

@@ -193,9 +193,12 @@ Go to the next topic and start your journey towards an intelligent structure.
 ```yaml
 dependencies:
   flutter_modular: ^7.0.0
+  material_ui: ^1.12.0
 ```
 
-or run `flutter pub add flutter_modular`.
+or run `flutter pub add flutter_modular material_ui`.
+
+Modular builds its Material pages with [`material_ui`](https://pub.dev/packages/material_ui), so it needs Flutter 3.47 or later, and the app takes its `MaterialApp` and `Theme` from `package:material_ui/material_ui.dart` rather than the deprecated `package:flutter/material.dart`: the page transitions then follow the app's theme.
 
 ### Declare a module
 
@@ -218,6 +221,9 @@ final appModule = createModule(register: (c) {
 `ModularApp` is the first widget, above `MaterialApp`. It bootstraps the module, owns the injector, and exposes the router config.
 
 ```dart
+import 'package:flutter_modular/flutter_modular.dart';
+import 'package:material_ui/material_ui.dart';
+
 void main() => runApp(
       ModularApp(module: appModule, child: const AppRoot()),
     );

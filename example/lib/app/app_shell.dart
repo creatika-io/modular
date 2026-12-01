@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Hosts the `sheet` outlet over the base page.
 class AppShell extends StatelessWidget {

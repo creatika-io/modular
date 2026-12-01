@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A PERSISTENT SHELL built on `RouterOutlet` — the bottom bar stays mounted
 /// while the body swaps. Tab taps call `outlet.navigate(...)` (replace the

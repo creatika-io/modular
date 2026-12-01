@@ -1,7 +1,7 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_modular/flutter_modular.dart';
-
 import 'package:example/core/state/theme_controller.dart';
+import 'package:flutter_modular/flutter_modular.dart';
+import 'package:material_ui/material_ui.dart';
+
 import '../viewmodels/settings_view_model.dart';
 
 class SettingsPage extends StatelessWidget {
