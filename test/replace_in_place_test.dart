@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_modular/flutter_modular.dart';
+// White-box: tests ModularRouterDelegate.replaceInPlace directly.
+import 'package:flutter_modular/src/navigation/modular_router_delegate.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -527,5 +529,35 @@ void main() {
 
     final restored = tester.state<ScrollableState>(find.byType(Scrollable));
     expect(restored.position.pixels, 2000);
+  });
+
+  testWidgets('RouterOutletState.replaceInPlace and '
+      'ModularRouterDelegate.replaceInPlace replace the history entry', (
+    tester,
+  ) async {
+    final history = await _pump(tester, '/tabs');
+    final nestedOutlet = RouterOutlet.of(_contextOf(tester, 'tab 1'))!;
+    unawaited(nestedOutlet.replaceInPlace('/tabs/2'));
+    await tester.pumpAndSettle();
+    expect(find.text('tab 2'), findsOneWidget);
+    expect(history.reports, ['replace /tabs/2']);
+
+    final router =
+        tester.widget(find.byWidgetPredicate((w) => w is Router)) as Router;
+    final delegate = router.routerDelegate as ModularRouterDelegate;
+    history.reports.clear();
+    unawaited(delegate.replaceInPlace('/acts/a'));
+    await tester.pumpAndSettle();
+    expect(find.text('act a'), findsOneWidget);
+    expect(history.reports, ['replace /acts/a']);
+
+    _contextOf(tester, 'act a').navigateOutlets({'sheet': '/cards/1'});
+    await tester.pumpAndSettle();
+    history.reports.clear();
+    final sheetOutlet = RouterOutlet.of(_contextOf(tester, 'card 1'))!;
+    unawaited(sheetOutlet.replaceInPlace('/cards/2'));
+    await tester.pumpAndSettle();
+    expect(find.text('card 2'), findsOneWidget);
+    expect(history.reports, ['replace /acts/a(sheet:cards/2)']);
   });
 }

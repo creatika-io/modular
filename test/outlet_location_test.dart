@@ -34,6 +34,8 @@ void main() {
     test('a trailing group that is not `name:path` stays in the primary', () {
       expect(_read('/docs(intro)').uri.path, '/docs(intro)');
       expect(_read('/docs(intro)').outlets, isEmpty);
+      expect(_read('/docs/a(x/y:1)').uri.path, '/docs/a(x/y:1)');
+      expect(_read('/docs/a(x/y:1)').outlets, isEmpty);
     });
   });
 

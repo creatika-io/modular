@@ -90,6 +90,7 @@ Map<String, Uri>? _parseOutletGroup(String group) {
     final separator = entry.indexOf(':');
     if (separator <= 0) return null;
     final name = entry.substring(0, separator);
+    if (!isValidOutletName(name)) return null;
     final path = _decodeOutletPath(entry.substring(separator + 1));
     outlets[name] = canonicalOutletLocation(Uri(path: '/$path'));
   }

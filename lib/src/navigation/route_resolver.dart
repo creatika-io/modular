@@ -33,3 +33,15 @@ Uri canonicalOutletLocation(Uri location) {
   if (segments.isEmpty) return Uri(path: '/');
   return Uri(pathSegments: ['', ...segments]);
 }
+
+final _outletNamePattern = RegExp(r'^[\w-]+$');
+
+/// Outlet names are URL group keys (`/home(sheet:card)`).
+bool isValidOutletName(String name) => _outletNamePattern.hasMatch(name);
+
+/// Throws an [ArgumentError] when [name] is not a valid outlet name.
+void checkOutletName(String name) {
+  if (!isValidOutletName(name)) {
+    throw ArgumentError.value(name, 'name', 'Invalid outlet name.');
+  }
+}

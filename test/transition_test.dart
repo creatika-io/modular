@@ -302,4 +302,46 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('replaceInPlace reuses the route when omitted and explicit '
+      'reverseDuration match duration', (tester) async {
+    Widget pass(
+      BuildContext context,
+      Animation<double> animation,
+      Animation<double> secondary,
+      Widget child,
+    ) => child;
+    final module = createModule(
+      register: (c) {
+        c
+          ..route(
+            '/a',
+            transition: CustomTransition(transitionsBuilder: pass),
+            child: (ctx, s) => const Text('a'),
+          )
+          ..route(
+            '/b',
+            transition: CustomTransition(
+              reverseDuration: const Duration(milliseconds: 300),
+              transitionsBuilder: pass,
+            ),
+            child: (ctx, s) => const Text('b'),
+          );
+      },
+    );
+    final boot = bootstrapModule(module);
+    await tester.pumpWidget(
+      MaterialApp.router(
+        routerConfig: modularRouterConfig(boot.routes, initialRoute: '/a'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final route = _routeOf(tester, find.text('a'));
+
+    tester.element(find.text('a')).replaceInPlace('/b').ignore();
+    await tester.pumpAndSettle();
+
+    expect(find.text('b'), findsOneWidget);
+    expect(_routeOf(tester, find.text('b')), same(route));
+  });
 }

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../route/modular_route.dart';
 import '../route/route_state.dart';
 import '../state/scoped.dart';
+import 'modular_route_information_parser.dart';
 import 'modular_router_delegate.dart';
 import 'route_resolver.dart';
 import 'transition.dart';
@@ -27,6 +28,7 @@ Widget buildRouteLevel({
   Object? arguments,
   PageTransition defaultTransition = TransitionType.material,
   String? outlet,
+  (ModularRouterDelegate, String)? host,
 }) {
   final level = chain[index];
   final merged = {...params, ...level.params};
@@ -48,6 +50,7 @@ Widget buildRouteLevel({
     routes: routes,
     defaultTransition: defaultTransition,
     outlet: outlet,
+    host: host,
     child: page,
   );
   if (storage == null) return scope;
@@ -66,6 +69,7 @@ class _OutletScope extends InheritedWidget {
     required super.child,
     this.arguments,
     this.outlet,
+    this.host,
   });
 
   final List<RouteLevel> chain;
@@ -83,8 +87,17 @@ class _OutletScope extends InheritedWidget {
   /// The named outlet [chain] was matched in, or `null` for the primary routes.
   final String? outlet;
 
+  /// The root delegate and stack entry id hosting this route level.
+  final (ModularRouterDelegate, String)? host;
+
   static _OutletScope? of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_OutletScope>();
+
+  static (ModularRouterDelegate, String)? hostOf(BuildContext context) {
+    final element = context
+        .getElementForInheritedWidgetOfExactType<_OutletScope>();
+    return (element?.widget as _OutletScope?)?.host;
+  }
 
   @override
   bool updateShouldNotify(_OutletScope oldWidget) =>
@@ -164,6 +177,7 @@ class RouterOutletState extends State<RouterOutlet> {
   Uri? _seedUri;
   int? _followedNavigation;
   int? _followedOpening;
+  NamedOutletHandle? _outletHandle;
 
   /// Whether this outlet has a sub-route above its seed to pop — or, when
   /// named, a last page to close.
@@ -203,6 +217,8 @@ class RouterOutletState extends State<RouterOutlet> {
 
   @override
   void dispose() {
+    final handle = _outletHandle;
+    if (handle != null) _delegate?.detachNamedOutlet(handle);
     _clear();
     super.dispose();
   }
@@ -224,6 +240,14 @@ class RouterOutletState extends State<RouterOutlet> {
         '(e.g. in ModularApp.shellBuilder).',
       );
     }
+    if (!declaredOutlets(delegate.routes).contains(name)) {
+      throw ArgumentError.value(
+        name,
+        'name',
+        'RouterOutlet(name: "$name") does not match any declared outlet. '
+            'Declare it with c.outlet("$name") in a module.',
+      );
+    }
     assert(
       RouterOutlet.of(context) == null,
       'RouterOutlet(name: "$name") sits inside another outlet\'s page, where '
@@ -231,6 +255,18 @@ class RouterOutletState extends State<RouterOutlet> {
       'in a page of the root stack.',
     );
     _source = _OutletSource.named(name, delegate);
+    final host = _OutletScope.hostOf(context);
+    final handle =
+        (_outletHandle ??= NamedOutletHandle(
+            name: name,
+            canPop: () => mounted && canPop,
+            popOnSystemBack: _popOnSystemBack,
+          ))
+          ..hostRoute = ModalRoute.of(context)
+          ..hostEntryId = host != null && identical(host.$1, delegate)
+              ? host.$2
+              : null;
+    delegate.attachNamedOutlet(handle);
     // Read before returning early: a reactivated element must subscribe again.
     final top = RouteStateScope.of(context)?.outlets[name];
     final navigation = delegate.outletNavigation(name);
@@ -392,17 +428,20 @@ class RouterOutletState extends State<RouterOutlet> {
 
   /// Replaces this outlet's TOP sub-route with [path] in place: it keeps the
   /// replaced page's key, so no transition runs unless [path] has another
-  /// transition. The browser history entry is replaced only through
-  /// `context.replaceInPlace`, which also reports any other navigation in the
-  /// same frame as a replacement.
+  /// transition, and a changed URL replaces the browser's current history
+  /// entry (as does any other navigation in the same frame).
   Future<T?> replaceInPlace<T extends Object?>(
     String path, {
     Object? arguments,
   }) {
-    final entry = _entryFor(path, arguments, replacing: _stack.lastOrNull);
-    setState(() => _replaceEntriesFrom(_topIndex, entry));
-    _reportLocation();
-    return entry.completer.future.then((value) => value as T?);
+    Future<T?> swap() {
+      final entry = _entryFor(path, arguments, replacing: _stack.lastOrNull);
+      setState(() => _replaceEntriesFrom(_topIndex, entry));
+      _reportLocation();
+      return entry.completer.future.then((value) => value as T?);
+    }
+
+    return _delegate?.replacingHistoryEntry(swap) ?? swap();
   }
 
   /// Pops this outlet's sub-stack until [predicate] holds (or one remains).
@@ -416,7 +455,7 @@ class RouterOutletState extends State<RouterOutlet> {
       changed = true;
     }
     if (changed && mounted) setState(() {});
-    _reportLocation();
+    if (mounted && (changed || _source.outlet == null)) _reportLocation();
   }
 
   /// Pops this outlet's top sub-route delivering [result], then pushes [path].
@@ -485,12 +524,14 @@ class RouterOutletState extends State<RouterOutlet> {
   Widget build(BuildContext context) {
     final name = widget.name;
     if (name != null) {
-      // Blocks its route's pop while open, so system back reaches it.
+      // Blocks its route's pop while open, so the platform asks Flutter.
       return PopScope<Object?>(
         canPop: !canPop,
         onPopInvokedWithResult: (didPop, result) {
-          if (didPop) return;
-          _delegate?.offerBack(name, () => unawaited(_popOnSystemBack()));
+          if (didPop || !canPop) return;
+          if (_delegate?.isBackOutlet(_outletHandle) ?? false) {
+            unawaited(_popOnSystemBack());
+          }
         },
         child: _buildStack(),
       );
