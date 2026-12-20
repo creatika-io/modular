@@ -250,35 +250,18 @@ extension ModularNavigationX on BuildContext {
     final target = _resolve(path);
     if (_outletNavigation(target, arguments)
         case (final outlet, final destination)?) {
-      return outlet.context._replacingHistoryEntry(
-        () => outlet.replaceInPlace<T>(
-          destination.uri.toString(),
-          arguments: destination.arguments,
-        ),
+      return outlet.replaceInPlace<T>(
+        destination.uri.toString(),
+        arguments: destination.arguments,
       );
     }
     final delegate = Router.of(this).routerDelegate;
     if (delegate is ModularRouterDelegate) {
-      return _replacingHistoryEntry(
-        () => delegate.replaceInPlace<T>(target, arguments: arguments),
-      );
+      return delegate.replaceInPlace<T>(target, arguments: arguments);
     }
     throw FlutterError(
       'context.replaceInPlace: no outlet or ModularRouterDelegate found.',
     );
-  }
-
-  /// Runs [navigation]; a location it changes replaces the current history
-  /// entry of the router above this context.
-  R _replacingHistoryEntry<R>(R Function() navigation) {
-    final delegate = Router.maybeOf(this)?.routerDelegate;
-    if (delegate is! ModularRouterDelegate) return navigation();
-    final location = delegate.currentConfiguration?.location;
-    final result = navigation();
-    if (delegate.currentConfiguration?.location != location) {
-      Router.neglect(this, () {});
-    }
-    return result;
   }
 
   /// Pops repeatedly until [predicate] holds for the top route. Targets the

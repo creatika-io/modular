@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter_modular/flutter_modular.dart';
+// White-box: checks delegate notifications and outlet navigation version.
+import 'package:flutter_modular/src/navigation/modular_router_delegate.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -74,6 +76,10 @@ final module = createModule(
       ..route('/', child: (ctx, s) => const HomePage())
       ..route('/other', child: (ctx, s) => const Text('other'))
       ..route('/detail', child: (ctx, s) => const Text('detail'))
+      ..route(
+        '/files/:name',
+        child: (ctx, s) => Text('primary file ${s['name']}'),
+      )
       ..route(
         '/vip',
         guards: [(state) => '/(sheet:cards/1)'],
@@ -185,6 +191,14 @@ BuildContext _contextOf(WidgetTester tester, String text) =>
 
 BuildContext _home(WidgetTester tester) =>
     tester.element(find.byType(HomePage));
+
+class _AppRoot extends StatelessWidget {
+  const _AppRoot();
+
+  @override
+  Widget build(BuildContext context) =>
+      MaterialApp.router(routerConfig: ModularApp.routerConfigOf(context));
+}
 
 void main() {
   testWidgets('navigateOutlets opens, reseeds and closes a named outlet', (
@@ -940,6 +954,410 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('shell 1'), findsOneWidget);
     expect(find.text('home taps:1'), findsOneWidget);
+    expect(HomePage.inits, 1);
+  });
+
+  testWidgets('a trailing group with an undeclared outlet name stays in the '
+      'primary path', (tester) async {
+    await _pump(tester);
+    _home(tester).navigate('/files/meeting(10:30)');
+    await tester.pumpAndSettle();
+    expect(find.text('primary file meeting(10:30)'), findsOneWidget);
+    final state = _contextOf(
+      tester,
+      'primary file meeting(10:30)',
+    ).routeState(listen: false);
+    expect(state.uri.path, '/files/meeting(10:30)');
+    expect(state.outlets, isEmpty);
+
+    _contextOf(
+      tester,
+      'primary file meeting(10:30)',
+    ).navigate('/other(sheet:cards/1//10:30)');
+    await tester.pumpAndSettle();
+    expect(find.text('card 1'), findsNothing);
+    expect(find.text('other'), findsNothing);
+    final mixed = _contextOf(
+      tester,
+      'Route not found',
+    ).routeState(listen: false);
+    expect(mixed.uri.path, '/other(sheet:cards/1//10:30)');
+    expect(mixed.outlets, isEmpty);
+  });
+
+  testWidgets('invalid outlet names throw ArgumentError', (tester) async {
+    expect(
+      () => bootstrapModule(
+        createModule(
+          register: (c) =>
+              c.outlet('a//b').route('/', child: (ctx, s) => const Text('x')),
+        ),
+      ),
+      throwsArgumentError,
+    );
+    expect(
+      () => bootstrapModule(
+        createModule(
+          register: (c) =>
+              c.outlet('').route('/', child: (ctx, s) => const Text('x')),
+        ),
+      ),
+      throwsArgumentError,
+    );
+
+    await _pump(tester);
+    expect(
+      () => _home(tester).navigateOutlets({'a//b': '/x'}),
+      throwsArgumentError,
+    );
+    expect(() => _home(tester).closeOutlet('a//b'), throwsArgumentError);
+    expect(
+      () => _home(tester).navigateOutlets({'sheet': '/cards/1', 'a//b': '/x'}),
+      throwsArgumentError,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('card 1'), findsNothing);
+  });
+
+  testWidgets('closing an already-closed outlet does not notify, bump the '
+      'version, or rebuild', (tester) async {
+    var sheetBuilds = 0;
+    final boot = bootstrapModule(module);
+    await tester.pumpWidget(
+      MaterialApp.router(
+        routerConfig: modularRouterConfig(
+          boot.routes,
+          injector: boot.injector,
+          manager: boot.manager,
+          shellBuilder: (context, child) => Row(
+            children: [
+              Expanded(child: child),
+              Expanded(
+                child: RouterOutlet(
+                  name: 'sheet',
+                  builder: (context, entries) {
+                    sheetBuilds++;
+                    return const SizedBox.shrink();
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final router =
+        tester.widget(find.byWidgetPredicate((w) => w is Router)) as Router;
+    final delegate = router.routerDelegate as ModularRouterDelegate;
+    var notifications = 0;
+    delegate.addListener(() => notifications++);
+    final versionBefore = delegate.outletNavigation('sheet').version;
+    sheetBuilds = 0;
+
+    _home(tester).closeOutlet('sheet');
+    await tester.pumpAndSettle();
+
+    expect(notifications, 0);
+    expect(delegate.outletNavigation('sheet').version, versionBefore);
+    expect(sheetBuilds, 0);
+  });
+
+  testWidgets('an outlet-only URL change that redirects runs each guard once', (
+    tester,
+  ) async {
+    var needsSheetCalls = 0;
+    var targetCalls = 0;
+    final guardedModule = createModule(
+      register: (c) {
+        c
+          ..route('/', child: (ctx, s) => const Text('home'))
+          ..route(
+            '/target',
+            guards: [
+              (s) {
+                targetCalls++;
+                return null;
+              },
+            ],
+            child: (ctx, s) => const Text('target'),
+          )
+          ..route(
+            '/needs-sheet',
+            guards: [
+              (s) {
+                needsSheetCalls++;
+                return s.outlets.containsKey('sheet') ? null : '/target';
+              },
+            ],
+            child: (ctx, s) => const Text('needs sheet'),
+          );
+        c
+            .outlet('sheet')
+            .route('/cards/:id', child: (ctx, s) => Text('card ${s['id']}'));
+      },
+    );
+    final boot = bootstrapModule(guardedModule);
+    await tester.pumpWidget(
+      MaterialApp.router(
+        routerConfig: modularRouterConfig(
+          boot.routes,
+          injector: boot.injector,
+          manager: boot.manager,
+          shellBuilder: (context, child) => Row(
+            children: [
+              Expanded(child: child),
+              const Expanded(child: RouterOutlet(name: 'sheet')),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    _contextOf(tester, 'home').navigate('/needs-sheet(sheet:cards/1)');
+    await tester.pumpAndSettle();
+    expect(find.text('needs sheet'), findsOneWidget);
+
+    needsSheetCalls = 0;
+    targetCalls = 0;
+    await tester.binding.handlePushRoute('/needs-sheet');
+    await tester.pumpAndSettle();
+
+    expect(find.text('target'), findsOneWidget);
+    expect(needsSheetCalls, 1);
+    expect(targetCalls, 1);
+  });
+
+  testWidgets('rebuilding ModularApp with a new inline shellBuilder updates '
+      'the shell without notifying the router delegate or rebuilding '
+      'routeState listeners', (tester) async {
+    HomePage.inits = 0;
+    var routeStateBuilds = 0;
+    final revision = ValueNotifier(0);
+    addTearDown(revision.dispose);
+    final trackedModule = createModule(
+      register: (c) {
+        c.route(
+          '/',
+          child: (ctx, s) => Column(
+            children: [
+              const HomePage(),
+              Builder(
+                builder: (context) {
+                  routeStateBuilds++;
+                  return Text(context.routeState().uri.path);
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    await tester.pumpWidget(
+      ValueListenableBuilder<int>(
+        valueListenable: revision,
+        builder: (context, value, _) => ModularApp(
+          module: trackedModule,
+          shellBuilder: (context, child) => Column(
+            children: [
+              Text('shell $value'),
+              Expanded(child: child),
+            ],
+          ),
+          child: const _AppRoot(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('home taps:0'));
+    await tester.pump();
+    final router =
+        tester.widget(find.byWidgetPredicate((w) => w is Router)) as Router;
+    final delegate = router.routerDelegate as ModularRouterDelegate;
+    var delegateNotifications = 0;
+    delegate.addListener(() => delegateNotifications++);
+    routeStateBuilds = 0;
+
+    revision.value++;
+    await tester.pumpAndSettle();
+
+    expect(find.text('shell 1'), findsOneWidget);
+    expect(find.text('home taps:1'), findsOneWidget);
+    expect(HomePage.inits, 1);
+    expect(delegateNotifications, 0);
+    expect(routeStateBuilds, 0);
+  });
+
+  testWidgets('opening an undeclared outlet name throws ArgumentError before '
+      'any state changes', (tester) async {
+    var sheetGuardCalls = 0;
+    final guardedModule = createModule(
+      register: (c) {
+        c.route('/', child: (ctx, s) => const Text('home'));
+        c
+            .outlet('sheet')
+            .route(
+              '/cards/:id',
+              guards: [
+                (s) {
+                  sheetGuardCalls++;
+                  return null;
+                },
+              ],
+              child: (ctx, s) => Text('card ${s['id']}'),
+            );
+      },
+    );
+    final boot = bootstrapModule(guardedModule);
+    final config = modularRouterConfig(
+      boot.routes,
+      injector: boot.injector,
+      manager: boot.manager,
+      shellBuilder: (context, child) => Row(
+        children: [
+          Expanded(child: child),
+          const Expanded(child: RouterOutlet(name: 'sheet')),
+        ],
+      ),
+    );
+    await tester.pumpWidget(MaterialApp.router(routerConfig: config));
+    await tester.pumpAndSettle();
+
+    var notifications = 0;
+    config.routerDelegate.addListener(() => notifications++);
+
+    expect(
+      () => _contextOf(
+        tester,
+        'home',
+      ).navigateOutlets({'sheet': '/cards/1', 'shete': '/help'}),
+      throwsArgumentError,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('card 1'), findsNothing);
+    expect(sheetGuardCalls, 0);
+    expect(notifications, 0);
+
+    // Closing an absent valid name stays a no-op.
+    _contextOf(tester, 'home').closeOutlet('shete');
+    await tester.pumpAndSettle();
+    expect(notifications, 0);
+  });
+
+  testWidgets('a nested router keeps its own shellBuilder without inheriting '
+      'the outer ModularApp shell', (tester) async {
+    final innerModule = createModule(
+      register: (c) => c.route('/', child: (ctx, s) => const Text('inner')),
+    );
+    final innerWithShell = bootstrapModule(innerModule);
+    final innerWithoutShell = bootstrapModule(innerModule);
+    final innerConfigWithShell = modularRouterConfig(
+      innerWithShell.routes,
+      injector: innerWithShell.injector,
+      shellBuilder: (context, child) => Column(
+        children: [
+          const Text('inner shell'),
+          Expanded(child: child),
+        ],
+      ),
+    );
+    final innerConfigWithoutShell = modularRouterConfig(
+      innerWithoutShell.routes,
+      injector: innerWithoutShell.injector,
+    );
+    final outerModule = createModule(
+      register: (c) => c.route(
+        '/',
+        child: (ctx, s) => Column(
+          children: [
+            Expanded(child: Router.withConfig(config: innerConfigWithShell)),
+            Expanded(child: Router.withConfig(config: innerConfigWithoutShell)),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpWidget(
+      ModularApp(
+        module: outerModule,
+        shellBuilder: (context, child) => Column(
+          children: [
+            const Text('outer shell'),
+            Expanded(child: child),
+          ],
+        ),
+        child: const _AppRoot(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('outer shell'), findsOneWidget);
+    expect(find.text('inner shell'), findsOneWidget);
+    expect(find.text('inner'), findsNWidgets(2));
+  });
+
+  testWidgets('mounting a RouterOutlet with an undeclared name throws '
+      'ArgumentError', (tester) async {
+    final boot = bootstrapModule(module);
+    await tester.pumpWidget(
+      MaterialApp.router(
+        routerConfig: modularRouterConfig(
+          boot.routes,
+          injector: boot.injector,
+          manager: boot.manager,
+          shellBuilder: (context, child) => Row(
+            children: [
+              Expanded(child: child),
+              const Expanded(child: RouterOutlet(name: 'shete')),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isArgumentError);
+  });
+
+  testWidgets('with declared outlets, primary URIs normalize the same with '
+      'or without an outlet group', (tester) async {
+    HomePage.inits = 0;
+    final boot = bootstrapModule(module);
+    final config = modularRouterConfig(
+      boot.routes,
+      injector: boot.injector,
+      manager: boot.manager,
+      shellBuilder: _shell,
+    );
+    final parser = config.routeInformationParser!;
+
+    final plain = await parser.parseRouteInformation(
+      RouteInformation(uri: Uri.parse('myapp:///')),
+    );
+    final withGroup = await parser.parseRouteInformation(
+      RouteInformation(uri: Uri.parse('myapp:///(sheet:cards/1)')),
+    );
+    final undeclared = await parser.parseRouteInformation(
+      RouteInformation(uri: Uri.parse('myapp:///files/meeting(10:30)?q=1#f')),
+    );
+    expect(plain.uri, Uri.parse('/'));
+    expect(plain.outlets, isEmpty);
+    expect(withGroup.uri, Uri.parse('/'));
+    expect(withGroup.outlets, {'sheet': Uri.parse('/cards/1')});
+    expect(undeclared.uri, Uri.parse('/files/meeting(10:30)?q=1#f'));
+    expect(undeclared.outlets, isEmpty);
+
+    await tester.pumpWidget(MaterialApp.router(routerConfig: config));
+    await tester.pumpAndSettle();
+    expect(HomePage.inits, 1);
+
+    await tester.binding.handlePushRoute('myapp:///');
+    await tester.pumpAndSettle();
+    await tester.binding.handlePushRoute('myapp:///(sheet:cards/1)');
+    await tester.pumpAndSettle();
+    expect(find.text('card 1'), findsOneWidget);
+    await tester.binding.handlePushRoute('myapp:///');
+    await tester.pumpAndSettle();
+    expect(find.text('card 1'), findsNothing);
     expect(HomePage.inits, 1);
   });
 }

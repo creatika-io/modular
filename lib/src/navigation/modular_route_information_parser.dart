@@ -25,11 +25,28 @@ class ModularRouteInformationParser extends RouteInformationParser<RouteState> {
   }
 }
 
-/// Apps without named-outlet routes keep `(name:path)` in the primary path.
+/// Named outlet names declared by [routes].
+Set<String> declaredOutlets(RouteCollection routes) => {
+  for (final route in routes.routes)
+    if (route.outlet case final outlet?) outlet,
+};
+
+/// Apps without named-outlet routes keep `(name:path)` in the primary path;
+/// otherwise a trailing group counts as outlets only when every name in it is
+/// declared in [routes].
 RouteState readLocation(Uri location, RouteCollection? routes) {
-  final declaresNamedOutlets =
-      routes != null && routes.routes.any((route) => route.outlet != null);
-  return declaresNamedOutlets
-      ? RouteState.fromLocation(location)
-      : RouteState(uri: location);
+  if (routes == null) return RouteState(uri: location);
+  final declared = declaredOutlets(routes);
+  if (declared.isEmpty) return RouteState(uri: location);
+  final parsed = RouteState.fromLocation(location);
+  if (parsed.outlets.isEmpty || parsed.outlets.keys.every(declared.contains)) {
+    return parsed;
+  }
+  return RouteState(
+    uri: Uri(
+      path: location.path.isEmpty ? '/' : location.path,
+      query: location.hasQuery ? location.query : null,
+      fragment: location.hasFragment ? location.fragment : null,
+    ),
+  );
 }

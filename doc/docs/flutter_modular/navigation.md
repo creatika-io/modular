@@ -57,12 +57,14 @@ c.route('/product/:id', child: (ctx, state) {
 | `state['id']` | shorthand for `state.params['id']` |
 | `state.query` | query parameters (`?a=1&b=2`) |
 | `state.arguments` | the object passed at navigation time (not in the URL) |
+| `state.outlets` | empty on a route builder's `state`; read open [named outlets](./nested-routes.md#named-outlets) from `context.routeState().outlets` (or `RouteState.fromLocation`) |
 
 You can also read the current route from **outside** a route builder (e.g. a shell's
-active‑tab highlight) with `context.routeState()`. It is **reactive** by default — the
-widget rebuilds when the app navigates, so route‑aware chrome derives from the route
-instead of mirroring it in local state. Pass `listen: false` to read it in a callback
-without subscribing.
+active‑tab highlight) with `context.routeState()`, which also carries the open
+[named outlets](./nested-routes.md#named-outlets) in `context.routeState().outlets`. It
+is **reactive** by default — the widget rebuilds when the app navigates, so route‑aware
+chrome derives from the route instead of mirroring it in local state. Pass
+`listen: false` to read it in a callback without subscribing.
 
 ## Navigating
 
@@ -88,6 +90,8 @@ context.pop(result);                 // pop, delivering a result to the awaiting
 | `popUntil(predicate)` | Pops until `predicate(RouteState)` holds. |
 | `popAndPushNamed<T>(path, {result, arguments})` | Pops (delivering `result`), then pushes. |
 | `pushNamedAndRemoveUntil<T>(path, predicate, {arguments})` | Pushes, then removes routes beneath it until `predicate` holds. |
+| `navigateOutlets(outlets)` | Opens, resets, or closes (`null`) [named outlets](./nested-routes.md#named-outlets) without replacing the primary stack. |
+| `closeOutlet([name])` | Closes a [named outlet](./nested-routes.md#named-outlets) by name, or the enclosing one. |
 
 ### The URL reflects the stack *base*
 
@@ -255,5 +259,5 @@ inherit. With no `defaultTransition` set, the default is `TransitionType.materia
 
 ## Next
 
-- Persistent shells and tabs → [Nested routes & RouterOutlet](./nested-routes.md)
+- Persistent shells, tabs and named outlets → [Nested routes & RouterOutlet](./nested-routes.md)
 - Page‑scoped view models → [State management](./state-management.md)

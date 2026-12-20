@@ -227,6 +227,20 @@ void main() {
     }
   });
 
+  test('without declared outlets, a trailing group with invalid '
+      'percent-encoding passes through untouched', () async {
+    final parser = ModularRouteInformationParser(
+      routes: bootstrapModule(module).routes,
+    );
+    final uri = Uri.parse('/files/report(sheet:%FF)');
+    final state = await parser.parseRouteInformation(
+      RouteInformation(uri: uri),
+    );
+    expect(state.uri, uri);
+    expect(state.outlets, isEmpty);
+    expect(parser.restoreRouteInformation(state).uri, uri);
+  });
+
   test('a RouteState without outlets prints as before', () {
     expect(
       RouteState(uri: Uri.parse('/a')).toString(),
@@ -372,4 +386,138 @@ void main() {
     expect(outlet.canPop, isFalse);
     expect(SwapRepo.disposed, 1);
   });
+
+  testWidgets('a no-op popUntil on a primary unnamed outlet still reports its '
+      'seed location', (tester) async {
+    final outletKey = GlobalKey<RouterOutletState>();
+    final shellModule = createModule(
+      register: (c) => c.route(
+        '/shell',
+        child: (ctx, s) => RouterOutlet(key: outletKey),
+        children: (sub) => sub.route('/', child: (ctx, s) => const Text('tab')),
+      ),
+    );
+    final boot = bootstrapModule(shellModule);
+    final config = modularRouterConfig(
+      boot.routes,
+      injector: boot.injector,
+      manager: boot.manager,
+      initialRoute: '/shell',
+    );
+    await tester.pumpWidget(MaterialApp.router(routerConfig: config));
+    await tester.pumpAndSettle();
+
+    var notifications = 0;
+    config.routerDelegate.addListener(() => notifications++);
+
+    outletKey.currentState!.popUntil((_) => true);
+    expect(notifications, 1);
+  });
+
+  testWidgets('pushNamedAndRemoveUntil enters the destination before '
+      'evaluating predicates', (tester) async {
+    final events = <String>[];
+    final draftModule = createModule(
+      path: '/draft',
+      register: (c) => c
+        ..addSingleton<_TrackedService>(() => _TrackedService('draft', events))
+        ..route(
+          '/',
+          child: (ctx, s) {
+            inject<_TrackedService>();
+            return const Text('draft');
+          },
+        ),
+    );
+    final checkoutModule = createModule(
+      path: '/checkout',
+      register: (c) => c
+        ..addSingleton<_CheckoutService>(() => _CheckoutService(events))
+        ..route(
+          '/',
+          guards: [
+            (s) {
+              events.add('guard');
+              return null;
+            },
+          ],
+          child: (ctx, s) {
+            inject<_CheckoutService>();
+            return const Text('checkout');
+          },
+        ),
+    );
+    final appModule = createModule(
+      register: (c) => c
+        ..route('/', child: (ctx, s) => const Text('home'))
+        ..module(draftModule)
+        ..module(checkoutModule),
+    );
+    await _pumpModule(tester, appModule, '/');
+
+    // Starting at `/`, pushing `/checkout` enters it first, so a predicate can
+    // resolve its service and sees `canPop() == true`, retaining `/`.
+    final homeContext = tester.element(find.text('home'));
+    unawaited(
+      homeContext.pushNamedAndRemoveUntil('/checkout', (_) {
+        inject<_CheckoutService>();
+        return homeContext.canPop();
+      }),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('checkout'), findsOneWidget);
+    tester.element(find.text('checkout')).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('home'), findsOneWidget);
+
+    // Guards run first, destination binds enter before predicates, and removed
+    // entries dispose between predicate evaluations.
+    events.clear();
+    unawaited(tester.element(find.text('home')).pushNamed('/draft'));
+    await tester.pumpAndSettle();
+    events.clear();
+
+    unawaited(
+      tester.element(find.text('draft')).pushNamedAndRemoveUntil('/checkout', (
+        s,
+      ) {
+        events.add('pred:${s.uri.path}');
+        inject<_CheckoutService>();
+        return s.uri.path == '/';
+      }),
+    );
+    await tester.pumpAndSettle();
+
+    expect(events, [
+      'guard',
+      'checkout:create',
+      'pred:/draft',
+      'draft:dispose',
+      'pred:/',
+    ]);
+    tester.element(find.text('checkout')).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('home'), findsOneWidget);
+  });
+}
+
+class _TrackedService implements Disposable {
+  _TrackedService(this.name, this.events);
+
+  final String name;
+  final List<String> events;
+
+  @override
+  void dispose() => events.add('$name:dispose');
+}
+
+class _CheckoutService implements Disposable {
+  _CheckoutService(this.events) {
+    events.add('checkout:create');
+  }
+
+  final List<String> events;
+
+  @override
+  void dispose() => events.add('checkout:dispose');
 }

@@ -142,3 +142,172 @@ Reach for `RouterOutlet` only when you want a frame that **persists** across chi
 routes. If each destination is a full page with no shared chrome, plain `module(...)`
 flattening is simpler.
 :::
+
+## Named outlets
+
+A **named outlet** — Angular's `<router-outlet name>` — displays a route *beside* the
+primary page (a side sheet, detail drawer, inspector, or help panel) instead of replacing
+it.
+
+### Declaring named-outlet routes
+
+Use `c.outlet(name)` at the top level of a module's `register` callback to declare routes
+in a named outlet, or to include an existing module unchanged so the same pages work both
+full screen and in the outlet:
+
+```dart
+final appModule = createModule(
+  register: (c) {
+    c
+      ..route('/', child: (ctx, state) => const HomePage())
+      ..module(productsModule);                   // /products/42 → full page
+    c.outlet('sheet').module(productsModule);     // /(sheet:products/42) → in sheet
+    c.outlet('panel').route('/help', child: (ctx, state) => const HelpPage());
+  },
+);
+```
+
+A module mounted in both primary and a named outlet registers once and shares one set of
+feature binds; module deduplication is tracked per `(module, outlet)`. Outlet names must
+match `^[\w-]+$` (invalid names, mounting a `RouterOutlet(name:)` for an undeclared
+outlet, or opening an undeclared outlet with `navigateOutlets` throw `ArgumentError`;
+closing an absent valid name is a no-op). A custom `ModularContext` decorator supports
+`c.outlet(name)` by implementing `NamedOutletRegistrar`.
+
+### Placing `RouterOutlet(name:)` with `shellBuilder`
+
+Render `RouterOutlet(name: 'sheet')` inside `ModularApp.shellBuilder` to show the outlet
+beside the base page:
+
+```dart
+ModularApp(
+  module: appModule,
+  shellBuilder: (context, child) => Row(
+    children: [
+      Expanded(child: child),
+      const SizedBox(width: 360, child: RouterOutlet(name: 'sheet')),
+    ],
+  ),
+  child: const AppRoot(),
+);
+```
+
+`shellBuilder` wraps the root stack's **base** page inside its route:
+
+- Pages pushed above the base page (`context.pushNamed`) cover the shell.
+- Replacing the base page (`context.replace`, `context.replaceInPlace`,
+  `context.popAndPushNamed`, `context.pushNamedAndRemoveUntil`) keeps outlets hosted in
+  `shellBuilder` open.
+- `context.navigate(...)` creates a new base page and a fresh shell, replacing the open
+  outlets with those listed in the target location.
+- `RouterOutlet(name:)` also accepts an optional `builder: (context, entries)` callback
+  when you want to present the stack yourself (for example, as a sheet or overlay) rather
+  than inside a nested `Navigator`.
+- A named outlet hosted on a pushed page (or inside a route's page body rather than
+  `shellBuilder`) closes automatically when that host page leaves the stack while the
+  outlet is still mounted on it.
+
+### Opening, navigating, and closing
+
+Drive named outlets from any widget with `navigateOutlets` and `closeOutlet`:
+
+```dart
+// Open or reset one or more outlets; null closes an outlet.
+// Unlisted outlets and the primary stack stay as they are.
+context.navigateOutlets({'sheet': '/products/42'});
+context.navigateOutlets({'sheet': '/products/42', 'panel': '/help'});
+context.navigateOutlets({'sheet': null});
+
+// Shorthand to close by name, or close the enclosing named outlet from inside it:
+context.closeOutlet('sheet');
+context.closeOutlet();
+```
+
+Inside a named outlet's page, the regular navigation verbs (`pushNamed`, `navigate`,
+`replace`, `replaceInPlace`, `popAndPushNamed`, `pushNamedAndRemoveUntil`) stay inside
+that outlet when the destination matches a route declared in it; unmatched destinations
+fall back to the primary routes. Pop verbs (`pop`, `maybePop`, `canPop`, `popUntil`) stay
+scoped to the outlet — calling `context.pop()` on its last page closes the outlet rather
+than popping the page underneath.
+
+To replace the primary page *and* set the open outlets in one step, pass a full location
+to `context.navigate('/home(sheet:products/42)')` — any outlet not listed closes.
+
+### URL form
+
+Open named outlets are encoded in a trailing parenthesized group on the URL, separated by
+`//`:
+
+```text
+/home(sheet:products/42)
+/home(sheet:products/42//panel:help)?tab=2#top
+```
+
+Unlike primary `pushNamed`, **each change to a named outlet's top page adds a browser
+history entry** — except `replaceInPlace` (which replaces the current entry), navigating
+to the same location, or multiple navigations in the same frame (which coalesce into one
+report) — so browser Back and Forward step through the outlet's stack (and a refresh
+restores the top page alone). Query and fragment stay on the primary route.
+
+A trailing `(...)` group is parsed as named outlets only when **every** name in it is a
+declared outlet in the app's route table. Paths such as `/files/meeting(10:30)` remain
+normal primary paths when `10` is not a declared outlet, and apps with no named-outlet
+routes keep all URLs unchanged.
+
+### System back behaviour
+
+System back follows the visual stack from top to bottom:
+
+1. Imperative routes (dialogs, modal sheets) and pushed primary pages above the host page
+   pop first.
+2. When the host page is current and has one or more open named outlets, system back
+   (the platform back button, `popRoute`) targets the most recently active outlet on that
+   page — stepping through its nested stack (and respecting any `PopScope` inside a
+   `Navigator`-backed outlet; custom `builder:` outlets do not consult entry `PopScope`s)
+   without invoking `PopScope` or `WillPopScope` handlers on the host page. An explicit
+   `Navigator.maybePop()` on the root `Navigator` also pops the active outlet, but still
+   runs the host page's `PopScope`/`WillPopScope` handlers.
+3. Once no named outlet on the current page can pop, back reaches the host page's own pop
+   handlers or exits the app as usual.
+
+### Known limits
+
+- **Query strings and fragments are dropped from outlet locations:** outlet paths are
+  canonicalized to their path segments alone, so `state.query` is always empty in
+  named-outlet routes.
+- **`context.routeState().uri` is the primary page:** it never switches to a named
+  outlet's path. Read an open outlet's top path from `context.routeState().outlets['sheet']`,
+  or read the outlet route's own `state` inside its builder.
+- **Navigating to a path the outlet also handles stays in that outlet:** if a module is
+  mounted both in primary and in `'sheet'`, calling `context.pushNamed('/products/42')` or
+  `context.navigate('/products/42')` from inside `'sheet'` resolves inside `'sheet'`
+  rather than opening it full screen.
+- **Custom `builder:` outlets and system back:** because `RouterOutlet(builder: ...)`
+  does not mount a nested `Navigator`, a `PopScope` inside an entry cannot veto system
+  back, and system back does not step into a nested unnamed `RouterOutlet()` inside a
+  named outlet that uses a custom `builder:` — nor into a nested unnamed
+  `RouterOutlet(builder: ...)` inside a `Navigator`-backed named outlet.
+- **Module route lists are cached on first mount:** registration and route lists are
+  cached per module the first time it is mounted, so if a child module was deduplicated
+  out during a parent's first mount (in primary or in a named outlet), mounting that
+  parent again in primary or another outlet reuses the cached list without the child.
+  Mount the child explicitly in that target (or mount the parent before the child).
+- **Root-level outlets only:** `c.outlet(name)` cannot be called inside a route's
+  `children:`, a module mounted into a named outlet cannot declare another named outlet,
+  and `RouterOutlet(name: ...)` cannot be placed inside another outlet's page.
+- **Guards during in-place or bulk replacement see closing outlets:** a guard run by
+  `replaceInPlace` or `pushNamedAndRemoveUntil` still sees a page-body outlet whose host
+  is about to be detached in `state.outlets`.
+- **Predictive back with several multi-page outlets:** when multiple `Navigator`-backed
+  named outlets each hold more than one page, Android predictive back gestures can be
+  handled directly by a lower-priority outlet's `Navigator` rather than only the most
+  recently active one.
+- **One mounted host per outlet name:** mount at most one `RouterOutlet(name: ...)` per
+  name at a time; multiple simultaneous hosts for the same name do not synchronize
+  internal pops.
+- **Named outlets live in pages of the root Modular stack:** place `RouterOutlet(name: ...)`
+  in `shellBuilder` or a page of the root Modular `Navigator`, not inside another
+  `Navigator`.
+- **An outlet removed early keeps its URL entry:** removing a page-body
+  `RouterOutlet(name: ...)` from the widget tree before its host page leaves the stack
+  leaves its URL entry open until closed explicitly or replaced.

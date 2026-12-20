@@ -65,6 +65,13 @@ final shelfModule = createModule(
   ),
 );
 
+final parentModule = createModule(
+  path: '/parent',
+  register: (c) => c
+    ..route('/', child: (ctx, s) => const Text('parent'))
+    ..module(detailsModule),
+);
+
 final bareModule = createModule(
   register: (c) => c
     ..addSingleton<BareRepo>(BareRepo.new)
@@ -307,18 +314,143 @@ void main() {
     expect(Resource.constructed, 1);
   });
 
-  test('a module is included once; an outlet mount reuses that inclusion', () {
-    final boot = bootstrapModule(
+  test('a child module included in one outlet still mounts in primary and '
+      'vice versa', () {
+    final outletFirst = bootstrapModule(
+      _mountedTwice((c) {
+        c.outlet('sheet').module(parentModule);
+        c.module(detailsModule);
+      }),
+    );
+    expect(outletFirst.routes.match(Uri.parse('/details/8')), isNotNull);
+    expect(
+      outletFirst.routes.matchOutlet('sheet', Uri.parse('/parent/details/7')),
+      isNotNull,
+    );
+
+    final primaryFirst = bootstrapModule(
       _mountedTwice((c) {
         c.module(detailsModule);
         c.outlet('sheet').module(shelfModule);
       }),
     );
-    expect(boot.routes.match(Uri.parse('/details/8')), isNotNull);
+    expect(primaryFirst.routes.match(Uri.parse('/details/8')), isNotNull);
     expect(
-      boot.routes.matchOutlet('sheet', Uri.parse('/shelf/details/7')),
+      primaryFirst.routes.matchOutlet('sheet', Uri.parse('/shelf/details/7')),
+      isNotNull,
+    );
+
+    // A module's route list is cached on first mount: when a child was already
+    // deduplicated in primary before the parent was registered, a later outlet
+    // mount of the parent reuses that cached list without the child; mounting
+    // the child explicitly in the outlet still adds it there.
+    final sameOutlet = bootstrapModule(
+      _mountedTwice((c) {
+        c
+          ..module(detailsModule)
+          ..module(shelfModule);
+        c.outlet('sheet')
+          ..module(shelfModule)
+          ..module(detailsModule);
+      }),
+    );
+    expect(sameOutlet.routes.match(Uri.parse('/details/8')), isNotNull);
+    expect(sameOutlet.routes.match(Uri.parse('/shelf/details/7')), isNull);
+    expect(
+      sameOutlet.routes.matchOutlet('sheet', Uri.parse('/shelf/details/7')),
       isNull,
     );
+    expect(
+      sameOutlet.routes.matchOutlet('sheet', Uri.parse('/details/7')),
+      isNotNull,
+    );
+
+    // Mounting the same parent into an outlet first still mounts it in primary
+    // without moving primary routes into the outlet.
+    final parentOutletFirst = bootstrapModule(
+      _mountedTwice((c) {
+        c.outlet('sheet').module(parentModule);
+        c.module(parentModule);
+      }),
+    );
+    expect(
+      parentOutletFirst.routes.match(Uri.parse('/parent/details/8')),
+      isNotNull,
+    );
+    expect(
+      parentOutletFirst.routes.matchOutlet(
+        'sheet',
+        Uri.parse('/parent/details/7'),
+      ),
+      isNotNull,
+    );
+  });
+
+  test('c.module registers included modules synchronously and depth-first', () {
+    final order = <String>[];
+    late final String endpoint;
+    final shared = createModule(
+      register: (c) {
+        order.add('shared');
+        endpoint = '/ready';
+        c.route('/shared', child: (ctx, s) => const Text('shared'));
+      },
+    );
+    final feature = createModule(
+      path: '/feature',
+      register: (c) {
+        order.add('feature:start');
+        c
+          ..module(shared)
+          ..route('/', child: (ctx, s) => const Text('feature'));
+        order.add('feature:end');
+      },
+    );
+    final root = createModule(
+      register: (c) {
+        order.add('root:start');
+        c
+          ..module(feature)
+          ..route(endpoint, child: (ctx, s) => const Text('ready'));
+        order.add('root:end');
+      },
+    );
+
+    final boot = bootstrapModule(root);
+    expect(boot.routes.match(Uri.parse('/feature/shared')), isNotNull);
+    expect(boot.routes.match(Uri.parse('/ready')), isNotNull);
+    expect(order, [
+      'root:start',
+      'feature:start',
+      'shared',
+      'feature:end',
+      'root:end',
+    ]);
+  });
+
+  test('a child module mounting the root into an outlet does not register the '
+      'root twice', () {
+    var rootRegistrations = 0;
+    late final Module root;
+    final child = createModule(
+      path: '/child',
+      register: (c) {
+        c.route('/', child: (ctx, s) => const Text('child'));
+        c.outlet('sheet').module(root, at: '/again');
+      },
+    );
+    root = createModule(
+      register: (c) {
+        rootRegistrations++;
+        c
+          ..addInstance<String>('root-bind')
+          ..route('/', child: (ctx, s) => const Text('home'))
+          ..module(child);
+      },
+    );
+
+    bootstrapModule(root);
+    expect(rootRegistrations, 1);
   });
 
   test('modules that include each other register once', () {
@@ -361,6 +493,53 @@ void main() {
     expect(
       boot.routes.matchOutlet('sheet', Uri.parse('/x/b'))!.last.route.ownerTags,
       ['sheet:/x#2'],
+    );
+  });
+
+  test('a module included under children of a named-outlet route dedups in '
+      'that outlet', () {
+    final outletFirst = bootstrapModule(
+      _mountedTwice((c) {
+        c
+            .outlet('sheet')
+            .route(
+              '/shell',
+              child: (ctx, s) => const RouterOutlet(),
+              children: (sub) => sub.module(detailsModule),
+            );
+        c.module(detailsModule);
+      }),
+    );
+    expect(
+      outletFirst.routes.matchOutlet('sheet', Uri.parse('/shell/details/7')),
+      isNotNull,
+    );
+    expect(outletFirst.routes.match(Uri.parse('/details/8')), isNotNull);
+    expect(
+      outletFirst.routes
+          .matchOutlet('sheet', Uri.parse('/shell/details/7'))!
+          .last
+          .route
+          .ownerTags,
+      ['sheet:/details'],
+    );
+
+    final primaryFirst = bootstrapModule(
+      _mountedTwice((c) {
+        c.module(detailsModule);
+        c
+            .outlet('sheet')
+            .route(
+              '/shell',
+              child: (ctx, s) => const RouterOutlet(),
+              children: (sub) => sub.module(detailsModule),
+            );
+      }),
+    );
+    expect(primaryFirst.routes.match(Uri.parse('/details/8')), isNotNull);
+    expect(
+      primaryFirst.routes.matchOutlet('sheet', Uri.parse('/shell/details/7')),
+      isNotNull,
     );
   });
 }

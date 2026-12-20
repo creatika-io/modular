@@ -151,9 +151,9 @@ class _TransitionPage extends Page<void> {
   final bool fullscreenDialog;
 
   /// The settings the route takes on when it is created.
-  (Duration, Duration?, bool, Color?, bool, bool) get _routeSettings => (
+  (Duration, Duration, bool, Color?, bool, bool) get _routeSettings => (
     duration,
-    reverseDuration,
+    reverseDuration ?? duration,
     opaque,
     barrierColor,
     barrierDismissible,

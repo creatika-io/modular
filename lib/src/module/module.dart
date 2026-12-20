@@ -1,6 +1,7 @@
 import 'package:auto_injector/auto_injector.dart';
 import 'package:flutter/foundation.dart';
 
+import '../navigation/route_resolver.dart';
 import '../navigation/transition.dart';
 import '../route/modular_route.dart';
 import '../state/scoped.dart';
@@ -40,10 +41,6 @@ bool _isValidMountPath(String? path) =>
 String _mountPathError(String? path) =>
     'Invalid module path "$path": it must start with "/" and contain no '
     'dynamic segment (":"). Put `:params` on the routes inside the module.';
-
-/// Outlet names are URL group keys (`/home(sheet:card)`).
-bool _isValidOutletName(String? outlet) =>
-    outlet == null || RegExp(r'^[\w-]+$').hasMatch(outlet);
 
 class _FunctionalModule extends Module {
   _FunctionalModule(this.path, this._register);
@@ -294,7 +291,7 @@ class _ContextImpl implements ModularContext, NamedOutletRegistrar {
 
   @override
   ModularContext namedOutlet(String name) {
-    assert(_isValidOutletName(name), 'Invalid outlet name "$name".');
+    checkOutletName(name);
     assert(
       !_declaresChildren,
       'c.outlet("$name") must be called at the top level of the route tree, '
@@ -344,7 +341,9 @@ class _ContextImpl implements ModularContext, NamedOutletRegistrar {
   @override
   void module(Module module, {String? at}) {
     final outlet = _outlet;
-    if (!_mounts.include(module, outlet)) return; // dedup by IDENTITY
+    if (!_mounts.include(module, outlet ?? _tagOutlet)) {
+      return; // dedup by IDENTITY
+    }
     final path = at ?? module.path;
     assert(_isValidMountPath(path), _mountPathError(path));
     final routes =
@@ -392,7 +391,7 @@ class _ContextImpl implements ModularContext, NamedOutletRegistrar {
     collect: _collect,
     prefix: _prefix,
     declaresChildren: true,
-    tagOutlet: _tagOutlet,
+    tagOutlet: _outlet ?? _tagOutlet,
   );
 
   ModularRoute _mounted(ModularRoute route, {String? at, String? outlet}) =>

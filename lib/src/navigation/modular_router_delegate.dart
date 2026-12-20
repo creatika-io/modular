@@ -29,8 +29,9 @@ class ModularRouterDelegate extends RouterDelegate<RouteState>
     GlobalKey<NavigatorState>? navigatorKey,
     this.observers = const [],
     this.defaultTransition = TransitionType.material,
-    this._shellBuilder,
-  }) : navigatorKey = navigatorKey ?? GlobalKey<NavigatorState>();
+    ShellBuilder? shellBuilder,
+  }) : navigatorKey = navigatorKey ?? GlobalKey<NavigatorState>(),
+       _shellBuilder = ValueNotifier<ShellBuilder?>(shellBuilder);
 
   final RouteCollection routes;
   final AutoInjector injector;
@@ -45,12 +46,15 @@ class ModularRouterDelegate extends RouterDelegate<RouteState>
   final List<NavigatorObserver> observers;
 
   /// See `ModularApp.shellBuilder`.
-  ShellBuilder? get shellBuilder => _shellBuilder;
-  ShellBuilder? _shellBuilder;
-  set shellBuilder(ShellBuilder? shellBuilder) {
-    if (identical(shellBuilder, _shellBuilder)) return;
-    _shellBuilder = shellBuilder;
-    notifyListeners();
+  ShellBuilder? get shellBuilder => _shellBuilder.value;
+  final ValueNotifier<ShellBuilder?> _shellBuilder;
+  set shellBuilder(ShellBuilder? shellBuilder) =>
+      _shellBuilder.value = shellBuilder;
+
+  @override
+  void dispose() {
+    _shellBuilder.dispose();
+    super.dispose();
   }
 
   /// The root [Navigator]'s key — caller-supplied (for imperative access from
@@ -72,7 +76,7 @@ class ModularRouterDelegate extends RouterDelegate<RouteState>
   final Map<String, Uri> _outletTops = {};
   final List<String> _outletsByLastChange = [];
   final Map<String, OutletNavigation> _outletNavigations = {};
-  final Map<String, VoidCallback> _backOffers = {};
+  final Set<NamedOutletHandle> _mountedOutlets = {};
 
   /// The latest navigation into [outlet] from outside it; its version moves
   /// each time. An explicit one (`navigateOutlets`) shows that page as the
@@ -81,23 +85,40 @@ class ModularRouterDelegate extends RouterDelegate<RouteState>
   OutletNavigation outletNavigation(String outlet) =>
       _outletNavigations[outlet] ?? (version: 0, opening: 0, explicit: false);
 
-  /// Collects the offers of the outlets on the route being popped; the most
-  /// recently changed one handles system back.
-  void offerBack(String outlet, VoidCallback handleBack) {
-    if (_backOffers.isEmpty) scheduleMicrotask(_handBackToMostRecentOffer);
-    _backOffers[outlet] = handleBack;
+  /// Tracks a mounted named [RouterOutlet] so system back can reach it before
+  /// the host route's own pop handlers.
+  void attachNamedOutlet(NamedOutletHandle handle) =>
+      _mountedOutlets.add(handle);
+
+  /// Stops tracking a disposed named [RouterOutlet].
+  void detachNamedOutlet(NamedOutletHandle handle) =>
+      _mountedOutlets.remove(handle);
+
+  /// Whether system back goes to [outlet] now.
+  bool isBackOutlet(NamedOutletHandle? outlet) =>
+      outlet != null && identical(outlet, _backOutlet());
+
+  /// The most recently changed open named outlet on the current root route.
+  NamedOutletHandle? _backOutlet() {
+    final root = navigatorKey.currentState;
+    for (final name in _outletsByLastChange.reversed) {
+      for (final outlet in _mountedOutlets) {
+        if (outlet.name == name &&
+            outlet.canPop() &&
+            outlet.hostRoute?.isCurrent == true &&
+            identical(outlet.hostRoute?.navigator, root)) {
+          return outlet;
+        }
+      }
+    }
+    return null;
   }
 
-  void _handBackToMostRecentOffer() {
-    final mostRecent = _backOffers.keys.reduce(
-      (a, b) =>
-          _outletsByLastChange.indexOf(b) > _outletsByLastChange.indexOf(a)
-          ? b
-          : a,
-    );
-    final handleBack = _backOffers[mostRecent]!;
-    _backOffers.clear();
-    handleBack();
+  @override
+  Future<bool> popRoute() {
+    final outlet = _backOutlet();
+    if (outlet != null) return outlet.popOnSystemBack().then((_) => true);
+    return super.popRoute();
   }
 
   /// Whether there is a route above the root to pop.
@@ -179,7 +200,8 @@ class ModularRouterDelegate extends RouterDelegate<RouteState>
         // Primary guards see the outlets, so they decide again.
         final destination = applyGuards(configuration);
         if (destination.location != configuration.location) {
-          return _resetTo(destination);
+          _resetTo(destination, guarded: true);
+          return;
         }
         // The URL holds no pages pushed above the base.
         while (_stack.length > 1) {
@@ -230,21 +252,34 @@ class ModularRouterDelegate extends RouterDelegate<RouteState>
 
   /// See `context.navigateOutlets`.
   void navigateOutlets(Map<String, String?> outlets) {
+    Set<String>? declared;
+    for (final MapEntry(key: outlet, value: path) in outlets.entries) {
+      checkOutletName(outlet);
+      if (path != null &&
+          !(declared ??= declaredOutlets(routes)).contains(outlet)) {
+        throw ArgumentError.value(outlet, 'outlets', 'Undeclared outlet name.');
+      }
+    }
     final next = Map.of(_outletTops);
+    final navigated = <String>{};
     outlets.forEach((outlet, path) {
       if (path == null) {
-        next.remove(outlet);
+        if (next.remove(outlet) != null) navigated.add(outlet);
       } else {
         final location = resolveRoute(path, Uri(path: '/'));
         next[outlet] = applyOutletGuards(outlet, RouteState(uri: location)).uri;
+        navigated.add(outlet);
       }
     });
-    _setOutlets(next, navigated: outlets.keys.toSet(), explicit: true);
+    _setOutlets(next, navigated: navigated, explicit: true);
   }
 
   /// Replaces the TOP route with [path] (no back to the replaced one).
   Future<T?> replace<T extends Object?>(String path, {Object? arguments}) {
-    if (_stack.isNotEmpty) _detach(_stack.removeLast(), null);
+    if (_stack.isNotEmpty) {
+      _detach(_stack.removeLast(), null);
+      _closeOrphanedOutlets();
+    }
     final entry = _guardedEntry(path, arguments);
     _push(entry);
     notifyListeners();
@@ -254,20 +289,42 @@ class ModularRouterDelegate extends RouterDelegate<RouteState>
   /// Replaces the TOP route with [path] in place: the new route keeps the
   /// replaced page's key, so the Navigator updates that page's route instead
   /// of running a transition, unless [path] has another transition. Its
-  /// content is built anew. The browser history entry is replaced only
-  /// through `context.replaceInPlace`, which also reports any other
-  /// navigation in the same frame as a replacement.
+  /// content is built anew, and a changed URL replaces the browser's current
+  /// history entry (as does any other navigation in the same frame).
   Future<T?> replaceInPlace<T extends Object?>(
     String path, {
     Object? arguments,
   }) {
-    final entry = _guardedEntry(path, arguments, replacing: _stack.lastOrNull);
-    final replaced = _stack.isEmpty ? null : _stack.removeLast();
-    if (_stack.isEmpty) _nestedLocation = null;
-    _push(entry);
-    if (replaced != null) _detach(replaced, null);
-    notifyListeners();
-    return entry.completer.future.then((value) => value as T?);
+    return replacingHistoryEntry(() {
+      final entry = _guardedEntry(
+        path,
+        arguments,
+        replacing: _stack.lastOrNull,
+      );
+      final replaced = _stack.isEmpty ? null : _stack.removeLast();
+      if (_stack.isEmpty) _nestedLocation = null;
+      _push(entry);
+      if (replaced != null) {
+        _detach(replaced, null);
+        _closeOrphanedOutlets();
+      }
+      notifyListeners();
+      return entry.completer.future.then((value) => value as T?);
+    });
+  }
+
+  /// Runs [navigation]; if it changes the reported location, tells this
+  /// delegate's [Router] to replace the current history entry.
+  R replacingHistoryEntry<R>(R Function() navigation) {
+    final location = currentConfiguration?.location;
+    final result = navigation();
+    if (currentConfiguration?.location != location) {
+      final context = navigatorKey.currentContext;
+      if (context != null && Router.maybeOf(context) != null) {
+        Router.neglect(context, () {});
+      }
+    }
+    return result;
   }
 
   /// Pops until [predicate] holds for the top route (or one route remains).
@@ -277,7 +334,10 @@ class ModularRouterDelegate extends RouterDelegate<RouteState>
       _detach(_stack.removeLast(), null);
       changed = true;
     }
-    if (changed) notifyListeners();
+    if (changed) {
+      _closeOrphanedOutlets();
+      notifyListeners();
+    }
   }
 
   /// Pops the top route delivering [result] to its `pushNamed` future, then
@@ -287,7 +347,10 @@ class ModularRouterDelegate extends RouterDelegate<RouteState>
     Object? result,
     Object? arguments,
   }) {
-    if (_stack.isNotEmpty) _detach(_stack.removeLast(), result);
+    if (_stack.isNotEmpty) {
+      _detach(_stack.removeLast(), result);
+      _closeOrphanedOutlets();
+    }
     final entry = _guardedEntry(path, arguments);
     _push(entry);
     notifyListeners();
@@ -303,20 +366,23 @@ class ModularRouterDelegate extends RouterDelegate<RouteState>
   }) {
     final entry = _guardedEntry(path, arguments);
     _push(entry);
+    var removed = false;
     while (_stack.length > 1 && !predicate(_stack[_stack.length - 2].state)) {
       _detach(_stack.removeAt(_stack.length - 2), null);
+      removed = true;
     }
+    if (removed) _closeOrphanedOutlets();
     notifyListeners();
     return entry.completer.future.then((value) => value as T?);
   }
 
-  void _resetTo(RouteState target) {
+  void _resetTo(RouteState target, {bool guarded = false}) {
     _nestedLocation = null; // base is being replaced → drop stale outlet loc
     for (final entry in _stack) {
       _detach(entry, null);
     }
     _stack.clear();
-    final destination = applyGuards(target);
+    final destination = guarded ? target : applyGuards(target);
     _push(_entry(destination));
     _installOutlets(destination.outlets);
     notifyListeners();
@@ -408,12 +474,36 @@ class ModularRouterDelegate extends RouterDelegate<RouteState>
     final index = _stack.indexWhere((e) => e.key == key);
     if (index == -1) return;
     _detach(_stack.removeAt(index), result);
+    _closeOrphanedOutlets();
     notifyListeners();
   }
 
   void _detach(_StackEntry entry, Object? result) {
     manager?.leave(entry.id, entry.ownerTags);
     if (!entry.completer.isCompleted) entry.completer.complete(result);
+  }
+
+  /// Closes any open named outlet mounted only on stack entries that left.
+  /// Outlets with no host entry (in `shellBuilder`) never auto-close.
+  void _closeOrphanedOutlets() {
+    if (_mountedOutlets.isEmpty || _outletTops.isEmpty) return;
+    final live = {for (final entry in _stack) entry.id};
+    final kept = <String>{};
+    final closing = <String>{};
+    for (final outlet in _mountedOutlets) {
+      if (!_outletTops.containsKey(outlet.name)) continue;
+      final host = outlet.hostEntryId;
+      if (host == null || live.contains(host)) {
+        kept.add(outlet.name);
+      } else {
+        closing.add(outlet.name);
+      }
+    }
+    closing.removeAll(kept);
+    if (closing.isEmpty) return;
+    final remaining = Map.of(_outletTops)
+      ..removeWhere((name, _) => closing.contains(name));
+    _updateOutlets(remaining, navigated: closing);
   }
 
   /// Runs guards along the matched chain; follows redirects (bounded loop).
@@ -533,15 +623,20 @@ class ModularRouterDelegate extends RouterDelegate<RouteState>
       routes: routes,
       storage: entry.storage,
       defaultTransition: defaultTransition,
+      host: (this, entry.id),
     );
     final transition = chain.first.route.transition ?? defaultTransition;
     return transition.buildPage(entry.key, _withShell(entry, child));
   }
 
   Widget _withShell(_StackEntry entry, Widget content) {
-    final shellBuilder = this.shellBuilder;
-    if (shellBuilder == null || !identical(entry, _stack.first)) return content;
-    return Builder(builder: (context) => shellBuilder(context, content));
+    if (!identical(entry, _stack.first)) return content;
+    return ValueListenableBuilder<ShellBuilder?>(
+      valueListenable: _shellBuilder,
+      child: content,
+      builder: (context, builder, child) =>
+          builder == null ? child! : builder(context, child!),
+    );
   }
 }
 
@@ -608,6 +703,21 @@ typedef ShellBuilder = Widget Function(BuildContext context, Widget child);
 
 /// See [ModularRouterDelegate.outletNavigation].
 typedef OutletNavigation = ({int version, int opening, bool explicit});
+
+/// Registration of a mounted named [RouterOutlet] with [ModularRouterDelegate].
+class NamedOutletHandle {
+  NamedOutletHandle({
+    required this.name,
+    required this.canPop,
+    required this.popOnSystemBack,
+  });
+
+  final String name;
+  final bool Function() canPop;
+  final Future<void> Function() popOnSystemBack;
+  ModalRoute<dynamic>? hostRoute;
+  String? hostEntryId;
+}
 
 RouteState _withOutlets(RouteState state, Map<String, Uri> outlets) =>
     RouteState(
